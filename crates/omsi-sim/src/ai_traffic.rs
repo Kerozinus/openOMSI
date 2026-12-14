@@ -10,6 +10,7 @@ pub mod accident;
 #[cfg(test)]
 mod accident_tests;
 pub mod admission;
+pub mod ahead;
 pub mod berths;
 pub mod blind_spot;
 pub mod blocks;
@@ -56,6 +57,7 @@ pub mod setup;
 #[cfg(test)]
 mod signal_tests;
 pub mod stats;
+pub mod surround;
 #[cfg(test)]
 mod tests;
 pub mod tick;

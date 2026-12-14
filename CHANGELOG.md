@@ -8,6 +8,13 @@ promoted to stable releases (see [docs/VERSIONING.md](docs/VERSIONING.md)); the 
 
 ### New and improved
 
+- **Blind spot sensors see everything round the bus, and ahead of it**: the `BSM_` variables now
+  cover the whole length of both sides, every section of an articulated bus included, the two
+  front corners (`BSM_FrontLeft`, `BSM_FrontRight`), the area directly in front (`BSM_Front`) and
+  the bus's way up to 250 m ahead along the bend it drives (`BSM_Ahead`, with the closing speed).
+  They see parked cars, the map's objects and people on foot as well as the traffic, with the gap
+  to each and what it is (`_Type`). The game only measures; what a bus does with it is its
+  scripts' to decide (see docs/MODDING.md).
 - **MileZero in the launcher, with a volume slider**: the launcher's Sound settings now have the
   *MileZero integration* switch at the top of the Radio stations column, so the MileZero card can
   be turned on before you drive, and a *MileZero volume* slider under it (80 % at first). The same

@@ -91,14 +91,24 @@ pub(crate) fn traffic_tick(
     0.0
 }
 
-/// The blind spot the traffic sees around the player's bus, written into the bus's scripts
-/// (#2090): `BSM_Left`, `BSM_Right` and `BSM_Rear` turn 1 while there is a car beside or
-/// behind, and their `_Dist` give the gap in metres. Measured from the AI traffic's own
-/// bodies (`omsi_sim::ai_traffic::blind_spot`), so it costs one pass over the cars near the
-/// bus. A vehicle whose `[varlist]` declares none of the six is left exactly as it was.
-pub(crate) fn blind_spot(t: &traffic::Traffic, player: Option<&mut Player>) {
+/// The blind spot sensors of the player's bus, written into its scripts (#2090, `BSM_`): both
+/// sides along every section, the front corners, the rear, directly in front and 250 m along
+/// the way ahead. They see the AI traffic, the other players' buses, the people on foot and
+/// the map's objects and parked cars (`omsi_sim::ai_traffic::surround`). A vehicle whose
+/// `[varlist]` declares none of the variables is left exactly as it was, and nothing is
+/// measured for it.
+pub(crate) fn blind_spot(t: &traffic::Traffic, world: &World, player: Option<&mut Player>) {
+    use omsi_sim::ai_traffic::{blind_spot::BlindSpot, surround};
     let Some(p) = player else { return };
-    let spot = t.sim.blind_spot(player_outline(p));
+    if !p.vehicle.declares_any(&BlindSpot::VARIABLES) {
+        return;
+    }
+    let data = world.data.peek();
+    let scenery = surround::Scenery {
+        collision: &data.lists.collision,
+        parked: &data.lists.parked_boxes,
+    };
+    let spot = t.sim.blind_spot(&player_sections(p), Some(scenery));
     p.vehicle.apply_blind_spot(spot);
 }
 

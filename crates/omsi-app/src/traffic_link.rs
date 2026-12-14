@@ -8,6 +8,15 @@ pub(crate) fn player_outline(p: &Player) -> traffic::PlayerBox {
     vehicle_outline(&p.vehicle, p.vehicle.physics.speed)
 }
 
+/// The player's vehicle section by section, the front one first: an articulated bus's
+/// rear sections and a coupled trailer behind it (the sideguard watches all of them).
+pub(crate) fn player_sections(p: &Player) -> Vec<traffic::PlayerBox> {
+    let speed = p.vehicle.physics.speed;
+    std::iter::once(player_outline(p))
+        .chain(rear_outlines(&p.vehicle, speed).map(|(_, b)| b))
+        .collect()
+}
+
 /// `player_outline` of any vehicle moving at `speed` (m/s).
 pub(crate) fn vehicle_outline(v: &omsi_sim::VehicleInstance, speed: f32) -> traffic::PlayerBox {
     let bb =

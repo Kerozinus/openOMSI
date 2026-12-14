@@ -576,48 +576,55 @@ seat_12_taken
 - A place without the lines, or naming a variable the scripts do not have, is always available.
 - A blank line or the next block ends the list. OMSI 2 skips the lines.
 
-## Blind spot sensors: what the traffic sees
+## Blind spot sensors: what is around the bus
 
-OMSI 2 scripts cannot ask the game what is around the vehicle, so a blind spot monitor in an
-add-on could only be faked (a timer, a fixed route trigger). openOMSI measures it: the AI
-traffic looks at the cars around the player's bus each frame and puts the result into six
-variables of the bus's varlists.
+OMSI 2 scripts cannot ask the game what is around the vehicle, so a blind spot monitor or a
+distance sensor in an add-on could only be faked (a timer, a fixed route trigger). openOMSI
+measures it: each frame it looks at everything around the player's bus that has a body - the
+AI traffic, the other players' and the placed vehicles, the parked cars, the map's objects
+(posts, shelters, walls, buildings, collision meshes) and people on foot - and puts the result
+into variables of the bus's varlists. The game only measures; what a bus makes of it (a mirror
+lamp, a warning, braking) is its scripts' to decide.
 
 | Variable | What it holds |
 | --- | --- |
-| `BSM_Left`, `BSM_Right`, `BSM_Rear` | 1 while a car is in that zone, 0 while it is clear |
-| `BSM_Left_Dist`, `BSM_Right_Dist`, `BSM_Rear_Dist` | the gap to it in metres (0 while clear) |
+| `BSM_Left`, `BSM_Right` | 1 while something is beside that side of the bus or at that front corner |
+| `BSM_Left_Dist`, `BSM_Right_Dist`, `BSM_Left_Type`, `BSM_Right_Type` | the gap to the nearest of them, and what it is |
+| `BSM_FrontLeft`, `BSM_FrontRight` | 1 while something is at that front corner |
+| `BSM_FrontLeft_Dist`, `BSM_FrontRight_Dist`, `BSM_FrontLeft_Type`, `BSM_FrontRight_Type` | its gap, and what it is |
+| `BSM_Rear`, `BSM_Rear_Dist`, `BSM_Rear_Type` | something behind the bus, its gap, and what it is |
+| `BSM_Front`, `BSM_Front_Dist`, `BSM_Front_Type` | something directly in front of the bus, its gap, and what it is |
+| `BSM_Ahead`, `BSM_Ahead_Dist`, `BSM_Ahead_Type` | something on the bus's way up to 250 m ahead, the gap along the way from the front, and what it is |
+| `BSM_Ahead_RelSpeed` | how fast the bus closes in on it (m/s; negative while it pulls away) |
 
-The zones are the bus's own: 3.5 m out from each side along the body (plus 2 m past the
-front so a car just pulling alongside counts), and 20 m behind the rear body line, all
-within 3.5 m of the centre line. The gap is measured between the two bodies, not between
-their centres. `BSM_Left`/`BSM_Right` are from the driver's seat, so they turn with the bus.
+`_Type` is 0 for nothing, 1 for a vehicle (AI traffic, another player's bus), 2 for a parked
+car, 3 for a map object and 4 for somebody on foot. Distances are the gap between the two
+bodies in metres, not between their centres, and 0 while the zone is clear. Left and right are
+from the driver's seat and turn with the bus.
+
+The zones are the bus's own:
+
+- **the sides**: 3.5 m out from each side along the whole body - every section of an
+  articulated bus and a coupled trailer, each in its own direction in a bend;
+- **the front corners**: 3 m ahead of the front, from 0.5 m in across the front out to the side
+  zone;
+- **the rear**: 20 m behind the rear body line, within 3.5 m of the sides;
+- **directly in front**: 3 m ahead of the front, the bus's width and 0.3 m more on each side;
+- **ahead**: the bus's way as wide as the front area, up to 250 m along the curve the bus is
+  driving, so a car in the next lane or round the bend is not on it. Far ahead, something on a
+  road climbing or falling up to 8 % is still seen.
+
+The sensors look from 0.3 m to 4 m above the road: a kerb stone is under them, a bridge deck
+over them. Something the bus overlaps (an object the map lays across the road, which the bus
+drives through) is not seen.
 
 Declare only the variables the bus uses; a name the varlist does not have is not written at
-all, and a bus that declares none of them is not touched - OMSI 2 add-ons need no change:
+all, and a bus that declares none of them is not measured and not touched - OMSI 2 add-ons
+need no change. A bus that declares only the first six (`BSM_Left`, `BSM_Right`, `BSM_Rear`
+and their `_Dist`) keeps working: `BSM_Left`/`BSM_Right` now also count the front corners and
+everything with a body, not only the AI cars.
 
-```
-[varlist]
-BSM_Left
-BSM_Left_Dist
-```
-
-Then light a mirror lamp or play a sound as usual:
-
-```
-(L.L.BSM_Right) 1 =
-{if}
-  (L.L.BSM_Right_Dist) 3 <
-  {if}
-    (S.L.bsm_beep) 1 (S.L.mirror_lamp_right) 1
-  {endif}
-{endif}
-```
-
-What it does not do yet: no per-vehicle zone sizes (they are the same for every bus), no
-front zone, no object type (a car, a cyclist or a pedestrian reads the same) and no relative
-speed - the traffic's cars are all there is to see. Pedestrians and cyclists on foot are not
-in the zones.
+What it does not do yet: no per-vehicle zone sizes or ranges (they are the same for every bus).
 
 ### Ticket validators
 
