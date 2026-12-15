@@ -293,19 +293,28 @@ fn cloud_march(d: vec3<f32>, below: vec3<f32>, steps: i32, jitter: f32, pix: f32
         let sigma = cloud_sigma(p, h, lod, sky, fine);
         if (sigma > 1e-6) {
             // the key light reaching p through the cloud towards it, in steps growing 1.9
-            // times (2 km in all; the detail in the first three only)
+            // times (2 km in all; the detail in the first three only). Where the pixel
+            // already covers a texel and a half of the base volume or more (the far clouds
+            // at the horizon, whose long rays take up to three times the steps), in three
+            // steps growing 3.2 times over the same 1.9 km: the shading they leave out is
+            // finer than the pixel, and the six were most of the trace's time.
+            let far = lod >= 1.5;
+            let taps = select(6, 3, far);
+            let grow = select(1.9, 3.2, far);
+            let coarse = select(0.5, 1.0, far);
+            let fine_taps = select(3, 1, far);
             var od = 0.0;
-            var ls = 40.0;
+            var ls = select(40.0, 130.0, far);
             var lt = 0.0;
-            for (var k = 0; k < 6; k = k + 1) {
+            for (var k = 0; k < taps; k = k + 1) {
                 let q = p + ld * (lt + fract(jitter + 0.61803399 * f32(k + 1)) * ls);
                 let hq = (q.z - cloud_bottom()) / (cloud_top() - cloud_bottom());
                 if (hq >= 1.0 || hq <= 0.0) {
                     break;
                 }
-                od = od + cloud_sigma(q, hq, lod + 0.5 + f32(k) * 0.5, sky, fine && k < 3) * ls;
+                od = od + cloud_sigma(q, hq, lod + 0.5 + f32(k) * coarse, sky, fine && k < fine_taps) * ls;
                 lt = lt + ls;
-                ls = ls * 1.9;
+                ls = ls * grow;
             }
             let key = select(cloud_sun_at(p.z), enh.moon_disc.rgb, night);
             var direct = vec3<f32>(0.0);
