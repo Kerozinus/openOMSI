@@ -269,20 +269,36 @@ fn weather_outside_n(world: vec3<f32>, n: vec3<f32>, terrain: bool, surface: f32
             return 0.0;
         }
     }
-    if (inside_vehicle(world) < 0.5) {
+    // inside the player's vehicle - its front section's box, and an articulated bus's rear
+    // section's (`inside2_*`): with the front's alone, the whole saloon of the rear section
+    // stood out in the rain, its grab rails, ceiling and wall panels beaded with drops
+    // (both boxes worked out without branches: see precip_common.wgsl `in_own_vehicle`)
+    let front = box_weather(world, n, camera.inside_a, camera.inside_b, camera.inside_c);
+    let rear = box_weather(world, n, camera.inside2_a, camera.inside2_b, camera.inside2_c);
+    let in_front = front.x > 0.5 && camera.inside_c.w > 0.5;
+    let in_rear = rear.x > 0.5 && camera.inside2_c.w > 0.5;
+    if (!(in_front || in_rear)) {
         return 1.0;
     }
-    let d = world - camera.inside_a.xyz;
-    let sh = camera.inside_a.w;
-    let ch = camera.inside_b.x;
-    let x = d.x * ch - d.y * sh - camera.inside_c.x;
-    let y = d.x * sh + d.y * ch - camera.inside_c.y;
-    let z = d.z - camera.inside_c.z;
+    // what lies in the outer skin and faces out of it is out in the weather
+    return select(rear.y, front.y, in_front);
+}
+
+// A vehicle box (`inside_a`'s layout) and a point with normal `n`: x 1 inside it (as
+// `inside_vehicle`), y 1 in its outer skin facing out of it.
+fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec2<f32> {
+    let d = world - a.xyz;
+    let sh = a.w;
+    let ch = b.x;
+    let x = d.x * ch - d.y * sh - c.x;
+    let y = d.x * sh + d.y * ch - c.y;
+    let z = d.z - c.z;
     let nx = n.x * ch - n.y * sh;
     let ny = n.x * sh + n.y * ch;
-    let h = camera.inside_b.yzw;
+    let h = b.yzw;
+    let inside = abs(x) < h.x - 0.03 && abs(y) < h.y - 0.03 && z > -h.z - 0.6 && z < h.z - 0.03;
     let skin_x = h.x - abs(x) < 0.35 && nx * sign(x) > 0.5;
     let skin_y = h.y - abs(y) < 0.35 && ny * sign(y) > 0.5;
     let skin_z = h.z - z < 0.35 && n.z > 0.5;
-    return select(0.0, 1.0, skin_x || skin_y || skin_z);
+    return vec2<f32>(select(0.0, 1.0, inside), select(0.0, 1.0, skin_x || skin_y || skin_z));
 }
