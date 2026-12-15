@@ -606,13 +606,14 @@ The zones are the bus's own:
 
 - **the sides**: 3.5 m out from each side along the whole body - every section of an
   articulated bus and a coupled trailer, each in its own direction in a bend;
-- **the front corners**: 3 m ahead of the front, from 0.5 m in across the front out to the side
-  zone;
+- **the front corners**: 3 m ahead of the front, beside it, out to the side zone. Something
+  that reaches into the strip straight ahead of the bus (the bus in front at a stop) is in
+  front of the bus, not at its corners;
 - **the rear**: 20 m behind the rear body line, within 3.5 m of the sides;
 - **directly in front**: 3 m ahead of the front, the bus's width and 0.3 m more on each side;
-- **ahead**: the bus's way as wide as the front area, up to 250 m along the curve the bus is
-  driving, so a car in the next lane or round the bend is not on it. Far ahead, something on a
-  road climbing or falling up to 8 % is still seen.
+- **ahead**: what `BSM_Front` sees and further: the bus's way as wide as the front area, up
+  to 250 m along the curve the bus is driving, so a car in the next lane or round the bend is
+  not on it. Far ahead, something on a road climbing or falling up to 8 % is still seen.
 
 The sensors look from 0.3 m to 4 m above the road: a kerb stone is under them, a bridge deck
 over them. Something the bus overlaps (an object the map lays across the road, which the bus

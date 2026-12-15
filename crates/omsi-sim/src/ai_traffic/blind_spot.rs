@@ -19,22 +19,19 @@ use super::surround::{self, Body, Frame, Kind, Scenery};
 pub struct Zone {
     /// How far out from the bus's side a body still counts as beside it.
     pub side: f32,
-    /// How far ahead of the front body line the front corner zones reach.
+    /// How far ahead of the front body line the front corner zones reach. They are beside
+    /// the front only: a body that reaches into the strip straight ahead of the bus is the
+    /// area directly in front's (`ahead`), not a corner's.
     pub corner: f32,
-    /// How far in from each side the front corner zones reach across the front (the rest
-    /// of the front is the area directly in front, `ahead`).
-    pub corner_inset: f32,
     /// How far behind the rear body line the rear zone reaches.
     pub rear: f32,
 }
 
 impl Zone {
-    /// Beside the body up to 3.5 m out, its front corners 3 m ahead and 0.5 m in across the
-    /// front, and 20 m behind.
+    /// Beside the body up to 3.5 m out, its front corners 3 m ahead, and 20 m behind.
     pub const DEFAULT: Zone = Zone {
         side: 3.5,
         corner: 3.0,
-        corner_inset: 0.5,
         rear: 20.0,
     };
 }
@@ -181,12 +178,7 @@ pub fn rise(
         .iter()
         .map(|s| (Frame::of(*s), s.2 as f64, s.3 as f64))
         .collect();
-    let (side, corner, inset, rear) = (
-        zone.side as f64,
-        zone.corner as f64,
-        zone.corner_inset as f64,
-        zone.rear as f64,
-    );
+    let (side, corner, rear) = (zone.side as f64, zone.corner as f64, zone.rear as f64);
     let last = frames.len() - 1;
     for body in bodies {
         if !body.in_sensed_heights(ground, 0.0) {
@@ -214,16 +206,12 @@ pub fn rise(
             // along both flanks, from the section's rear body line to its front
             look(&mut out.right, hw, hw + side, -hl, hl);
             look(&mut out.left, -hw - side, -hw, -hl, hl);
-            if i == 0 {
-                // the front corners: ahead of the front, from a little in across it out
-                look(&mut out.front_right, hw - inset, hw + side, hl, hl + corner);
-                look(
-                    &mut out.front_left,
-                    -hw - side,
-                    -hw + inset,
-                    hl,
-                    hl + corner,
-                );
+            // the front corners: ahead of the front, beside it. What reaches into the strip
+            // straight ahead (the bus in front at a stop, somebody crossing) is in front of
+            // the bus, not at its corners - else it lit both corners and so both sides too.
+            if i == 0 && surround::clip(poly, -hw, hw, hl, hl + corner).is_empty() {
+                look(&mut out.front_right, hw, hw + side, hl, hl + corner);
+                look(&mut out.front_left, -hw - side, -hw, hl, hl + corner);
             }
             if i == last {
                 look(&mut out.rear, -hw - side, hw + side, -hl - rear, -hl);
@@ -405,6 +393,25 @@ mod tests {
             Zone::default(),
         );
         assert!(spot.front_left.is_some() && spot.front_right.is_none());
+    }
+
+    #[test]
+    fn a_bus_straight_ahead_is_in_front_not_at_the_corners_or_sides() {
+        // the bus in front at a stop, as wide as ours, 1.9 m from our front
+        let front = car(0.0, 6.0 + 1.9 + 1.275, 1.275);
+        let spot = rise([front], &[bus()], Zone::default());
+        assert!(
+            spot.front_left.is_none() && spot.front_right.is_none(),
+            "{spot:?}"
+        );
+        assert!(spot.side(false).is_none() && spot.side(true).is_none());
+        // a little to the right of our line it is still in front
+        let offset = car(0.8, 6.0 + 1.9 + 1.275, 1.275);
+        assert!(
+            rise([offset], &[bus()], Zone::default())
+                .side(true)
+                .is_none()
+        );
     }
 
     #[test]
