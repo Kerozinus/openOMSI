@@ -63,6 +63,47 @@ pub(crate) fn texture_budget(video: u64) -> u64 {
     automatic.max(video / 2)
 }
 
+/// The largest graphics card (MiB) on which the textures give up resolution when it runs
+/// short of memory whatever the setting: one of 4 GB cannot hold a big map's textures whole
+/// next to Windows and the other programs, so "always whole" does not keep them sharp there -
+/// they overflow into the computer's memory and every pass that reads them slows down. On a
+/// GTX 1650 (4 GB) on Delpest 5.2 with an articulated bus, Enhanced: 41 fps at a render
+/// scale the automatic one had cut to 55 %, against 69 fps at full size with the saver.
+pub(crate) const SMALL_CARD_MB: u64 = 5000;
+
+/// Whether textures may lose resolution to save video memory: the setting
+/// (`texture_vram_saver`), or always on a card of [`SMALL_CARD_MB`] or less (a card whose
+/// size is not known keeps the setting).
+pub(crate) fn texture_saver_on(saver: bool) -> bool {
+    let card = omsi_render::ADAPTER_VRAM_MB.load(std::sync::atomic::Ordering::Relaxed);
+    let on = saver_for(saver, card);
+    if on && !saver {
+        log::info!(
+            "texture memory saver on: the graphics card has {card} MB, too little to keep every texture whole"
+        );
+    }
+    on
+}
+
+fn saver_for(saver: bool, card_mb: u64) -> bool {
+    saver || (card_mb > 0 && card_mb <= SMALL_CARD_MB)
+}
+
+#[cfg(test)]
+mod saver_tests {
+    #[test]
+    fn a_small_card_saves_texture_memory_whatever_the_setting() {
+        assert!(super::saver_for(false, 4096), "a 4 GB card");
+        assert!(super::saver_for(false, 2048));
+        assert!(
+            !super::saver_for(false, 8192),
+            "an 8 GB card keeps the setting"
+        );
+        assert!(super::saver_for(true, 8192));
+        assert!(!super::saver_for(false, 0), "the card's size not known");
+    }
+}
+
 /// What the game may hold on the graphics card all together, in bytes (0 = only the driver's
 /// budget bounds it): `OMSI_VIDEO_MEMORY` (MB), else the "Video memory" setting - textures,
 /// meshes, render targets and the driver's own, not the textures alone as it was - else nine

@@ -1251,7 +1251,7 @@ fn toggle_set_graphics_and_controls(
         "texture_vram_saver" => {
             app.settings.texture_vram_saver = on;
             if let Some(w) = app.world.as_ref() {
-                w.set_texture_memory_saver(on);
+                w.set_texture_memory_saver(crate::memory::texture_saver_on(on));
             }
             Some(("texture_vram_saver", bit))
         }
