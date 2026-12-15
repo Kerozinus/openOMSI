@@ -517,6 +517,61 @@ fn cell_strength(intensity: f32, color: [f32; 3], r: f32, d2: f32) -> f32 {
         * (1.0 - d / r.max(0.01)).max(0.0)
 }
 
+/// In a full cell (`cell`: its grid entries, `strength` theirs), the place a map's lamp
+/// takes: the weakest vehicle light's while the vehicles hold more than half the places.
+/// The vehicles' lights are the entries below `road_light_end` (they are entered first,
+/// see `classic_road_light`).
+fn vehicle_to_give_way(cell: &[u32], road_light_end: u32, strength: &[f32]) -> Option<usize> {
+    let vehicles = cell.iter().filter(|&&g| g < road_light_end).count();
+    if vehicles * 2 <= cell.len() {
+        return None;
+    }
+    (0..cell.len())
+        .filter(|&k| cell[k] < road_light_end)
+        .min_by(|&a, &b| strength[a].total_cmp(&strength[b]))
+}
+
+/// How far below a vehicle lamp a surface it lights may lie (a pool on a road falling
+/// away from the bus, a kerb, a lower platform): the cone test of [`cone_misses_cell`]
+/// does not follow a downward beam further down than this.
+const SPOT_DROP: f32 = 15.0;
+
+/// Whether a spot at `p` shining along `dir` (unit) within the cone whose half angle's
+/// cosine is `cos_outer` cannot reach any point over the grid cell `lo`..`hi`, from
+/// [`SPOT_DROP`] below the lamp up. Conservative: a cell it might reach is never left out.
+fn cone_misses_cell(p: Vec3, dir: Vec3, cos_outer: f32, lo: glam::Vec2, hi: glam::Vec2) -> bool {
+    if cos_outer <= 0.0 {
+        return false;
+    }
+    let centre = (lo + hi) * 0.5 - p.truncate();
+    let cd = centre.length();
+    let half_diag = (hi - lo).length() * 0.5;
+    if cd <= half_diag {
+        return false;
+    }
+    // the cell seen from the lamp: its directions lie within `alpha` of the vertical
+    // half-plane towards `h`, from the elevation `lowest` (its nearest point
+    // `SPOT_DROP` down) to straight up
+    let alpha = (half_diag / cd).asin();
+    let h = centre / cd;
+    let lowest = (-SPOT_DROP).atan2(cd - half_diag);
+    // the nearest of those directions to the beam's axis: cos(elevation - the axis's own
+    // elevation in that plane) is greatest there
+    let (a, b) = (dir.x * h.x + dir.y * h.y, dir.z);
+    let own = b.atan2(a);
+    let best = [
+        lowest,
+        std::f32::consts::FRAC_PI_2,
+        own.clamp(lowest, std::f32::consts::FRAC_PI_2),
+    ]
+    .iter()
+    .map(|e| a * e.cos() + b * e.sin())
+    .fold(f32::MIN, f32::max);
+    // (the axis's part across the half-plane only adds to the angle)
+    let angle = best.clamp(-1.0, 1.0).acos();
+    angle - alpha > cos_outer.min(1.0).acos() + 1e-3
+}
+
 /// Does this path draw the light? (See `Renderer::prepare_lights`.)
 pub(crate) fn drawn_by(l: &PointLight, enhanced: bool) -> bool {
     l.radius > 0.0
@@ -724,10 +779,24 @@ impl Renderer {
                     g.pos[3] = -marks;
                 }
             }
+            // The player's classic `[spotlight]` is lit through the camera uniform
+            // (`classic_spot`, at the vertices); both classic shaders pass its grid entries by.
+            // In the grid it only took the places of the map's lamps round the bus - for its
+            // 150 m reach, with a vehicle light's priority - and they went dark.
+            if l.mode == LightMode::Vanilla && l.d3d_spot.is_some_and(|s| s.player) {
+                continue;
+            }
             // Keep the same cell coverage and light ranking, but prepare the
             // light's invariant data once, and the Y distance once per row.
             let radius2 = l.radius * l.radius;
             let spot = l.direction.length_squared() > 1e-6 || classic_road_light(l);
+            // (a spot whose light ends at its cone's edge - not a headlamp's beam, whose road
+            // pattern spills past it, nor a beam's picture - goes only into the cells its
+            // cone reaches: a door's lamp pointing at the kerb is no light for the cells
+            // behind the bus and over the road)
+            let cone = (l.direction.length_squared() > 1e-6
+                && (l.mode == LightMode::Vanilla || (l.beam == 0.0 && l.cookie.is_none())))
+            .then(|| (l.direction.normalize(), l.cone[1]));
             for y in (y0.max(0.0) as usize)..=(y1.min(side as f32 - 1.0) as usize) {
                 let row_y = origin[1] + (y as f32 + 0.5) * LIGHT_CELL;
                 let cy = (row_y - p.y).abs() - LIGHT_CELL * 0.5;
@@ -745,6 +814,15 @@ impl Renderer {
                     let d2 = cx.max(0.0).powi(2) + dy2;
                     if d2 >= radius2 && !squares {
                         continue;
+                    }
+                    if let Some((dir, cos_outer)) = cone {
+                        let lo = glam::Vec2::new(
+                            origin[0] + x as f32 * LIGHT_CELL,
+                            origin[1] + y as f32 * LIGHT_CELL,
+                        );
+                        if cone_misses_cell(p, dir, cos_outer, lo, lo + LIGHT_CELL) {
+                            continue;
+                        }
                     }
                     let cell = y * side + x;
                     let n = counts[cell] as usize;
@@ -776,6 +854,24 @@ impl Renderer {
                         if n + 1 == cap {
                             weakest[cell] = weakest_of(&strength, base);
                         }
+                    } else if let Some(k) = (!spot)
+                        .then(|| {
+                            vehicle_to_give_way(
+                                &grid[base..base + cap],
+                                road_light_end,
+                                &strength[base..base + cap],
+                            )
+                        })
+                        .flatten()
+                    {
+                        // A map's lamp takes the place of the weakest vehicle light while the
+                        // vehicles hold more than half the cell: the lamps of a bus station
+                        // stayed dark round a bus whose many lamps had filled every place
+                        // first (the vehicles' lights are entered before the map's).
+                        grid[base + k] = idx;
+                        strength[base + k] = s;
+                        weakest[cell] = weakest_of(&strength, base);
+                        replaced_cells.push(cell);
                     } else if strength[base + weakest[cell] as usize] < s {
                         // Keep the same light ranking and first-minimum tie breaking.
                         let k = weakest[cell] as usize;
@@ -1409,5 +1505,61 @@ mod atlas_tests {
         assert_eq!((none.rows, none.uniform()[3]), (0, 0.0));
         // a device that reads 4096 texels at most: the far map is 2048 wide there (see `open`)
         assert!(LampAtlas::new(2048, true, 4096, true).height() <= 4096);
+    }
+}
+
+#[cfg(test)]
+mod grid_share_tests {
+    use super::*;
+    use glam::Vec2;
+
+    fn cell_at(x: f32, y: f32) -> (Vec2, Vec2) {
+        let lo = Vec2::new(x, y) * LIGHT_CELL;
+        (lo, lo + LIGHT_CELL)
+    }
+
+    /// A door's lamp 2.5 m up, shining down at the kerb in a 35 degree cone: the cells
+    /// under it and round its pool are reached, the ones 50 m away are not.
+    #[test]
+    fn a_spot_goes_only_into_the_cells_its_cone_reaches() {
+        let p = Vec3::new(12.0, 12.0, 2.5);
+        let down = Vec3::new(0.3, 0.0, -1.0).normalize();
+        let cos = 35f32.to_radians().cos();
+        let (lo, hi) = cell_at(0.0, 0.0);
+        assert!(!cone_misses_cell(p, down, cos, lo, hi), "its own cell");
+        let (lo, hi) = cell_at(1.0, 0.0);
+        assert!(
+            !cone_misses_cell(p, down, cos, lo, hi),
+            "the next cell, where it leans"
+        );
+        let (lo, hi) = cell_at(-2.0, 0.0);
+        assert!(cone_misses_cell(p, down, cos, lo, hi), "50 m behind it");
+        let (lo, hi) = cell_at(0.0, 2.0);
+        assert!(cone_misses_cell(p, down, cos, lo, hi), "50 m to its side");
+        // a headlight-like spot along the road reaches far ahead, not behind
+        let ahead = Vec3::new(1.0, 0.0, -0.05).normalize();
+        let (lo, hi) = cell_at(3.0, 0.0);
+        assert!(!cone_misses_cell(p, ahead, cos, lo, hi));
+        let (lo, hi) = cell_at(-3.0, 0.0);
+        assert!(cone_misses_cell(p, ahead, cos, lo, hi));
+        // a cone wider than a half space reaches everything
+        let (lo, hi) = cell_at(-3.0, 0.0);
+        assert!(!cone_misses_cell(p, ahead, -0.1, lo, hi));
+    }
+
+    /// The map's lamps keep half a full cell: a lamp takes the weakest vehicle light's place
+    /// while the vehicles hold more than half, then none.
+    #[test]
+    fn the_map_lamps_keep_half_of_a_full_cell() {
+        // eight places, all vehicle lights (indices below 10)
+        let mut cell = [0u32, 1, 2, 3, 4, 5, 6, 7];
+        let strength = [f32::MAX, f32::MAX, f32::MAX, f32::MAX, 5.0, 3.0, 9.0, 4.0];
+        assert_eq!(vehicle_to_give_way(&cell, 10, &strength), Some(5));
+        // four lamps in: the vehicles hold half, and keep it
+        cell[4] = 20;
+        cell[5] = 21;
+        cell[6] = 22;
+        cell[7] = 23;
+        assert_eq!(vehicle_to_give_way(&cell, 10, &strength), None);
     }
 }

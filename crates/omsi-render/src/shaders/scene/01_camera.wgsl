@@ -95,19 +95,30 @@ fn inside_vehicle(world: vec3<f32>) -> f32 {
 }
 
 // 1 when the point belongs to the player's vehicle: its `[boundingbox]` grown a little,
-// so that the skin and the glass the cab test (`inside_vehicle`) leaves out are in.
+// so that the skin and the glass the cab test (`inside_vehicle`) leaves out are in - and,
+// of an articulated bus, its rear section's box (`inside2_*`) and the joint between the
+// two (each grown 0.75 m along the bus). With the front section's box alone, a pane in
+// the joint or the rear section (the passenger display under the turntable) was taken
+// for a window of the traffic and the street's rain ran down it inside the bus.
 fn near_player_vehicle(world: vec3<f32>) -> f32 {
     if (camera.inside_c.w < 0.5) {
         return 0.0;
     }
-    let d = world - camera.inside_a.xyz;
-    let sh = camera.inside_a.w;
-    let ch = camera.inside_b.x;
-    let x = d.x * ch - d.y * sh - camera.inside_c.x;
-    let y = d.x * sh + d.y * ch - camera.inside_c.y;
-    let z = d.z - camera.inside_c.z;
-    let h = camera.inside_b.yzw + vec3<f32>(0.25);
-    return select(0.0, 1.0, abs(x) < h.x && abs(y) < h.y && abs(z) < h.z);
+    // (both boxes tested without branches: see precip_common.wgsl `in_own_vehicle`)
+    let front = near_box(world, camera.inside_a, camera.inside_b, camera.inside_c, 0.25);
+    let rear = near_box(world, camera.inside2_a, camera.inside2_b, camera.inside2_c, 0.75);
+    return select(0.0, 1.0, any(vec2<bool>(front, rear && camera.inside2_c.w > 0.5)));
+}
+
+// Within a vehicle box (`inside_a`'s layout), grown at most 0.25 m across and up and
+// `grow` along it.
+fn near_box(world: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, grow: f32) -> bool {
+    let d = world - a.xyz;
+    let x = d.x * b.x - d.y * a.w - c.x;
+    let y = d.x * a.w + d.y * b.x - c.y;
+    let z = d.z - c.z;
+    let h = b.yzw + vec3<f32>(min(grow, 0.25), grow, min(grow, 0.25));
+    return abs(x) < h.x && abs(y) < h.y && abs(z) < h.z;
 }
 
 // How much of the way from the camera to `world` lies outside the player's vehicle: there is
