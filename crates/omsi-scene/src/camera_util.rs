@@ -262,10 +262,55 @@ pub fn adjusted(c: &omsi_vehicle::Camera, s: [f32; 3], dfov: f32) -> omsi_vehicl
     }
 }
 
-/// A fresh occlusion proof removes only a direct-view root. Forced camera screens
-/// and HUD panels keep updating independently of the mirror glass's visibility.
-pub fn mirror_root_visible(fixed: bool, panel: bool, in_view: bool, hidden: bool) -> bool {
-    fixed || panel || (in_view && !hidden)
+/// The side (pixels) a mirror's picture is drawn at: as many as its glass covers on the
+/// screen, from 128 up to `max_side` (the `mirror_size` setting), a power of two. `span`: how
+/// far the glass runs for the whole picture (m, its larger side), `dist` the eye's distance
+/// to it, `fov_deg` and `screen_h` the view's; `current` the side it has. It grows at once
+/// and shrinks only when a quarter would do, so that it does not change back and forth. A
+/// door mirror a metre from the driver covers some 200 pixels of a 1080 line picture, a
+/// camera's monitor fewer: drawn at 512 each, the mirrors were a fifth of the frame in the cab.
+pub fn mirror_picture_side(
+    max_side: u32,
+    current: u32,
+    span: f32,
+    dist: f32,
+    fov_deg: f32,
+    screen_h: u32,
+) -> u32 {
+    let max_side = max_side.max(1);
+    if !(span > 0.0) || screen_h == 0 || !(fov_deg > 1.0) {
+        return max_side;
+    }
+    let least = 128.min(max_side);
+    let px_per_m = screen_h as f32 / (2.0 * (fov_deg.to_radians() * 0.5).tan() * dist.max(0.3));
+    let needed = span * px_per_m;
+    let side = |k: f32| {
+        ((needed * k).ceil().max(1.0) as u32)
+            .next_power_of_two()
+            .clamp(least, max_side)
+    };
+    let target = side(1.25);
+    if target > current || current > max_side {
+        return target;
+    }
+    let shrunk = side(4.0);
+    if shrunk < current { shrunk } else { current }
+}
+
+/// A fresh occlusion proof removes only a direct-view root. HUD panels keep updating
+/// independently of the mirror glass's visibility, and so does a fixed camera (CCTV) whose
+/// screen is not known. A fixed camera whose screen is known is drawn while the screen is in
+/// the picture (`in_view`, `hidden` its glass's): a bus with a dash camera, four door
+/// cameras and a reversing camera redrew all six in turn whether their monitor was seen or
+/// not, and the mirrors' budget went to them - two to three pictures a frame in the cab.
+pub fn mirror_root_visible(
+    fixed: bool,
+    screen_known: bool,
+    panel: bool,
+    in_view: bool,
+    hidden: bool,
+) -> bool {
+    panel || (fixed && !screen_known) || (in_view && !hidden)
 }
 
 #[cfg(test)]
@@ -393,17 +438,45 @@ mod tests {
 mod occluded_roots_tests {
     use super::*;
     #[test]
+    fn a_mirror_is_drawn_at_the_size_it_is_seen() {
+        // a door mirror 0.3 m across, 1.2 m away, 1080 lines at 60 degrees: some 230 px
+        assert_eq!(mirror_picture_side(512, 0, 0.3, 1.2, 60.0, 1080), 512);
+        assert_eq!(mirror_picture_side(1024, 0, 0.3, 1.2, 60.0, 1080), 512);
+        // a camera monitor 0.15 m across, 1.5 m away: about 90 px - the least, 128
+        assert_eq!(mirror_picture_side(512, 0, 0.15, 1.5, 60.0, 1080), 128);
+        // it shrinks only when a quarter of it would do, and grows at once
+        assert_eq!(mirror_picture_side(512, 512, 0.3, 2.0, 60.0, 1080), 512);
+        assert_eq!(mirror_picture_side(512, 512, 0.15, 3.0, 60.0, 1080), 256);
+        assert_eq!(mirror_picture_side(512, 128, 0.3, 1.2, 60.0, 1080), 512);
+        // nothing known: the setting's size
+        assert_eq!(mirror_picture_side(512, 128, 0.0, 1.0, 60.0, 1080), 512);
+        assert_eq!(mirror_picture_side(256, 512, 0.3, 1.2, 60.0, 1080), 256);
+    }
+    #[test]
     fn forced_panels_and_fixed_cameras_survive_hidden_glass() {
-        assert!(mirror_root_visible(true, false, false, true));
-        assert!(mirror_root_visible(false, true, false, true));
-        assert!(!mirror_root_visible(false, false, true, true));
-        assert!(mirror_root_visible(false, false, true, false));
-        assert!(!mirror_root_visible(false, false, false, false));
+        assert!(
+            mirror_root_visible(true, false, false, false, true),
+            "a screen not known"
+        );
+        assert!(mirror_root_visible(false, false, true, false, true));
+        assert!(!mirror_root_visible(false, false, false, true, true));
+        assert!(mirror_root_visible(false, false, false, true, false));
+        assert!(!mirror_root_visible(false, false, false, false, false));
+        // a camera whose monitor is known: drawn while the monitor is seen
+        assert!(mirror_root_visible(true, true, false, true, false));
+        assert!(
+            !mirror_root_visible(true, true, false, false, false),
+            "monitor out of the picture"
+        );
+        assert!(
+            !mirror_root_visible(true, true, false, true, true),
+            "monitor hidden"
+        );
     }
     #[test]
     fn hidden_direct_roots_are_still_drawn_as_dependencies() {
         let roots: Vec<_> = (0..2)
-            .filter(|&i| mirror_root_visible(false, false, true, i == 1))
+            .filter(|&i| mirror_root_visible(false, false, false, true, i == 1))
             .collect();
         let plan = mirror_draw_plan(&roots, &[], 2, |from, to| from == 0 && to == 1);
         assert_eq!(roots, vec![0]);

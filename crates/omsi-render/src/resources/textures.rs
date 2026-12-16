@@ -1188,6 +1188,35 @@ impl Renderer {
 
     /// A texture the scene can be rendered into (`render_to_texture`), e.g. a rear-view mirror.
     pub fn add_render_texture(&self, scene: &mut Scene, width: u32, height: u32) -> TextureId {
+        let t = self.render_texture(width, height);
+        scene.textures.push(t);
+        scene.textures.len() - 1
+    }
+
+    /// Give render texture `id` another size (its picture is gone: it is drawn anew before it
+    /// is seen). Returns true when it changed, and the materials that sample it must then be
+    /// rebound (`rebind_textures`). A mirror shown small on the screen is drawn small: a
+    /// mirror's picture costs as many pixels as it has, seen or not.
+    pub fn resize_render_texture(
+        &self,
+        scene: &mut Scene,
+        id: TextureId,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        let Some(old) = scene.textures.get(id) else {
+            return false;
+        };
+        let max = self.device.limits().max_texture_dimension_2d;
+        if old.size == fit_size(width.max(1), height.max(1), max) {
+            return false;
+        }
+        self.invalidate_texture_visibility(scene, id);
+        scene.textures[id] = self.render_texture(width, height);
+        true
+    }
+
+    fn render_texture(&self, width: u32, height: u32) -> GpuTexture {
         let (width, height) = fit_size(
             width.max(1),
             height.max(1),
@@ -1211,14 +1240,13 @@ impl Renderer {
         let view = texture.create_view(&Default::default());
         // (its depth buffer is the pass's own, see `msaa_targets`)
         let bytes = texture_bytes(self.format, width, height, 1);
-        scene.textures.push(GpuTexture {
+        GpuTexture {
             texture,
             view,
             size: (width, height),
             bytes,
             generation: next_gen(),
-        });
-        scene.textures.len() - 1
+        }
     }
 
     /// Render the scene from `camera` into a texture made by `add_render_texture`.

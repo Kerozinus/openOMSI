@@ -240,6 +240,12 @@ impl Renderer {
         v.recording = false;
     }
 
+    /// The picture's height in pixels as the last `begin_mirror_visibility_frame` was given it
+    /// (the drawn raster's): how many pixels a mirror's glass covers on the screen.
+    pub fn mirror_view_height(&self) -> u32 {
+        self.mirror_visibility.size.1
+    }
+
     /// Only fresh zero-sample proofs for all main-view surfaces using a texture are returned.
     /// A caller must preserve forced panels, fixed cameras and indirect dependencies.
     pub fn occluded_mirror_textures(

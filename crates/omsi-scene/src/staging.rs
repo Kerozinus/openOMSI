@@ -98,6 +98,17 @@ impl World {
         g.get(&index).cloned().unwrap_or_default()
     }
 
+    /// Mesh `mesh` of the player bus's leading vehicle shows mirror `i`'s picture.
+    pub fn note_mirror_mesh(&self, i: usize, mesh: usize) {
+        let mut g = self.mirror_meshes.lock();
+        if g.len() <= i {
+            g.resize(i + 1, Vec::new());
+        }
+        if !g[i].contains(&mesh) {
+            g[i].push(mesh);
+        }
+    }
+
     /// The shape of the glass that shows mirror `i`'s picture: material `slot` of `data`. How far
     /// the position moves for a step of the texture coordinates across and down, over a
     /// triangle at a time (area weighted), times the part of the picture the mesh uses.

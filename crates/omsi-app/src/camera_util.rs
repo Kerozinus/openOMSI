@@ -332,7 +332,8 @@ pub(crate) fn render_mirrors(
         }
     }
     // the mirrors in the picture (all of them without a view); none in it, none redrawn (a
-    // static camera's screen is somewhere else than the camera: it always takes its turn)
+    // static camera's screen is somewhere else than the camera: it is in the picture when its
+    // screen is, and takes its turn always where its screen is not known)
     let glass = world.mirror_glass.lock().clone();
     let (v_pos, v_rot) = (v.position, v.body_rotation());
     // each mirror's camera as it is drawn, and the place its glass is tested at
@@ -351,8 +352,23 @@ pub(crate) fn render_mirrors(
                 .unwrap_or(views[i].position)
         })
         .collect();
+    let screen_known = |i: usize| glass.get(i).copied().flatten().is_some();
+    // (a picture whose every mesh is switched off - `[visible]` 0: a camera's monitor that is
+    // off, a mirror folded away - is not seen anywhere; a picture whose meshes are not known
+    // is taken as shown)
+    let shown_meshes = world.mirror_meshes.lock().clone();
+    let shown = |i: usize| {
+        shown_meshes.get(i).is_none_or(|ms| {
+            ms.is_empty()
+                || ms
+                    .iter()
+                    .any(|&m| v.mesh_props.get(m).is_none_or(|mp| mp.visible))
+        })
+    };
     let in_view = |i: usize, view: &(Camera, f32)| {
-        mirror_in_view(views[i].position, radius(i), view)
+        // (a fixed camera: only its screen, wherever the camera itself looks from)
+        (!(cams[i].0.fixed && screen_known(i))
+            && mirror_in_view(views[i].position, radius(i), view))
             || mirror_in_view(places[i], MIRROR_MIN_RADIUS, view)
     };
     // Only direct-view roots may be culled. Fixed cameras, HUD panels and the
@@ -364,7 +380,8 @@ pub(crate) fn render_mirrors(
                     .iter()
                     .enumerate()
                     .filter(|(i, _)| {
-                        cams.get(*i).is_some_and(|c| !c.0.fixed) && !on_screen.contains(i)
+                        cams.get(*i).is_some_and(|c| !c.0.fixed || screen_known(*i))
+                            && !on_screen.contains(i)
                     })
                     .filter_map(|(_, texture)| *texture)
                     .collect();
@@ -378,9 +395,11 @@ pub(crate) fn render_mirrors(
         MirrorPick::Only(set) => (0..cams.len()).filter(|i| set.contains(i)).collect(),
         MirrorPick::All(skip) | MirrorPick::Turn(_, skip) => (0..cams.len())
             .filter(|i| !skip.contains(i))
+            .filter(|&i| shown(i) || on_screen.contains(&i))
             .filter(|&i| {
                 mirror_root_visible(
                     cams[i].0.fixed,
+                    screen_known(i),
                     on_screen.contains(&i),
                     view.as_ref().map(|v| in_view(i, v)).unwrap_or(true),
                     textures
@@ -420,11 +439,33 @@ pub(crate) fn render_mirrors(
         _ => plan.clone(),
     };
     let mut drawn = 0;
+    let mut resized: Vec<omsi_render::TextureId> = Vec::new();
+    let full = world.settings.mirror_size().max(64);
+    let screen_h = renderer.mirror_view_height();
     for &i in &draw {
         let (c, at) = &cams[i];
         let Some(Some(tex)) = textures.get(i) else {
             continue;
         };
+        // (drawn at the size its glass is seen at; a panel on the screen and a view without
+        // a picture to measure against keep the setting's)
+        let side = match (view.as_ref(), glass.get(i).copied().flatten()) {
+            (Some((camera, _)), Some(g)) if !on_screen.contains(&i) => {
+                let current = scene.texture_size_of(*tex).map_or(full, |s| s.0);
+                mirror_picture_side(
+                    full,
+                    current,
+                    g.du.length().max(g.dv.length()),
+                    (places[i] - camera.position).length() as f32,
+                    camera.fov_deg,
+                    screen_h,
+                )
+            }
+            _ => full,
+        };
+        if renderer.resize_render_texture(scene, *tex, side, side) {
+            resized.push(*tex);
+        }
         if omsi_cfg::flags::OMSI_DEBUG_MIRRORS.is_set() {
             let (eye, yaw, pitch, roll) = *at;
             log::info!(
@@ -441,6 +482,9 @@ pub(crate) fn render_mirrors(
         }
         renderer.render_to_texture(scene, *tex, &views[i], &lighting, MIRROR_ASPECT);
         drawn += 1;
+    }
+    if !resized.is_empty() {
+        renderer.rebind_textures(scene, &resized);
     }
     MirrorDraw {
         seen: seen.len(),

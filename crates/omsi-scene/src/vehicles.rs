@@ -18,6 +18,7 @@ impl World {
         // (the mirrors' glass is the player's bus's: what the last one left is forgotten)
         self.mirror_aspect.lock().clear();
         self.mirror_glass.lock().clear();
+        self.mirror_meshes.lock().clear();
         let set = self.upload_vehicle(renderer, scene, vt, scheme, true, 0);
         self.player_textures.lock().clear();
         let mut render = self.instantiate_vehicle(renderer, scene, vt, &set, None, None, false);
@@ -1106,6 +1107,13 @@ impl World {
             ..
         } = *up;
         let own = |mi: usize| own_mirror(mi, mirror_base, vt.def.cameras_reflexion.len());
+        // (the meshes that show a picture, by the leading vehicle's numbering: a rear section's
+        // own are numbered on from it)
+        let note_screen = |mi: usize| {
+            if player && mirror_base == 0 {
+                self.note_mirror_mesh(mi, mesh_index);
+            }
+        };
         let VehicleUpload {
             tex_ids,
             held,
@@ -1133,7 +1141,10 @@ impl World {
             ($name:expr, $dirs:expr) => {{
                 let nm: &str = &$name;
                 match mirror_index(nm) {
-                    Some(mi) => Some(self.mirror_texture(renderer, scene, own(mi))),
+                    Some(mi) => {
+                        note_screen(mi);
+                        Some(self.mirror_texture(renderer, scene, own(mi)))
+                    }
                     None => tex!(nm, $dirs, vehicle_texture),
                 }
             }};
@@ -1207,6 +1218,7 @@ impl World {
             if player {
                 self.note_mirror_aspect(mi, &vm.data, slot);
             }
+            note_screen(mi);
             Some(self.mirror_texture(renderer, scene, own(mi)))
         } else if rain_layer && self.settings.snow() && !seasonal_texture(&tex_name, dirs_ref) {
             tex!("", &dirs_ref, snow_glass_texture)

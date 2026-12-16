@@ -26,6 +26,10 @@ pub struct World {
     /// over it (middle, position per u, position per v; the bus's frame), from the mesh that
     /// shows it: how the panels that copy the mirrors turn the picture.
     pub mirror_glass: Mutex<Vec<Option<MirrorGlass>>>,
+    /// The meshes of the player bus's leading vehicle that show mirror N's picture (its glass,
+    /// a monitor's screen): while none of them is shown (`[visible]`), the picture is not seen
+    /// and need not be drawn. Empty when not known.
+    pub mirror_meshes: Mutex<Vec<Vec<usize>>>,
     pub(super) object_types: Mutex<HashMap<String, Option<Arc<ObjectType>>>>,
     pub(super) spline_types: Mutex<HashMap<String, Option<Arc<SplineType>>>>,
     /// The types being read right now (see `OnceByKey`).
