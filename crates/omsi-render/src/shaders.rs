@@ -464,6 +464,7 @@ mod tests {
     /// And the rear section's saloon out of the weather too (`weather_outside_n`).
     /// And a part swung out of the player's box keeps its shut weather; drops only while it
     /// rains and on the face the weather is on; the lamp loop kept lean (`lamp_light`).
+    /// And an articulated bus's joint taken in, its sections' facing ends no outer wall.
     /// (with Unix line ends: a Windows checkout may turn the parts' into CRLF, as it did the
     /// single files', and the 0.2.31 release's Windows test failed on that alone)
     #[test]
@@ -472,7 +473,7 @@ mod tests {
             super::SCENE.replace("\r\n", "\n"),
             super::ENHANCED.replace("\r\n", "\n"),
         );
-        assert_eq!((scene.len(), fnv1a(&scene)), (193601, 7684782783948615403));
+        assert_eq!((scene.len(), fnv1a(&scene)), (196146, 12423224451089142236));
         assert_eq!(
             (enhanced.len(), fnv1a(&enhanced)),
             (164683, 18116393725574411919)

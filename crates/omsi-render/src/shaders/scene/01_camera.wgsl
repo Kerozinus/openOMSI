@@ -107,7 +107,34 @@ fn near_player_vehicle(world: vec3<f32>) -> f32 {
     // (both boxes tested without branches: see precip_common.wgsl `in_own_vehicle`)
     let front = near_box(world, camera.inside_a, camera.inside_b, camera.inside_c, 0.25);
     let rear = near_box(world, camera.inside2_a, camera.inside2_b, camera.inside2_c, 0.75);
-    return select(0.0, 1.0, any(vec2<bool>(front, rear && camera.inside2_c.w > 0.5)));
+    return select(0.0, 1.0, any(vec3<bool>(front, rear && camera.inside2_c.w > 0.5, in_own_joint(world))));
+}
+
+// A box's centre in the world (`inside_a`'s layout: the origin, sin and cos of the heading,
+// the centre's offset in the box's own frame).
+fn box_centre(a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
+    let sh = a.w;
+    let ch = b.x;
+    return a.xyz + vec3<f32>(c.x * ch + c.y * sh, -c.x * sh + c.y * ch, c.z);
+}
+
+// Whether the point lies in an articulated bus's joint: between the middles of its two
+// sections' boxes, as wide and as high as they are. The turntable, the bellows and the
+// panels round them lie in neither box, and were taken for the street: wet inside.
+fn in_own_joint(world: vec3<f32>) -> bool {
+    if (camera.inside_c.w < 0.5 || camera.inside2_c.w < 0.5) {
+        return false;
+    }
+    let f = box_centre(camera.inside_a, camera.inside_b, camera.inside_c);
+    let r = box_centre(camera.inside2_a, camera.inside2_b, camera.inside2_c);
+    let axis = f.xy - r.xy;
+    let len2 = dot(axis, axis);
+    let q = world.xy - r.xy;
+    let t = dot(q, axis) / max(len2, 1e-4);
+    let side = abs(q.x * axis.y - q.y * axis.x) / sqrt(max(len2, 1e-4));
+    let half_w = max(camera.inside_b.y, camera.inside2_b.y) + 0.1;
+    let half_h = max(camera.inside_b.w, camera.inside2_b.w) + 0.1;
+    return len2 > 1.0 && t > 0.0 && t < 1.0 && side < half_w && abs(world.z - 0.5 * (f.z + r.z)) < half_h;
 }
 
 // Within a vehicle box (`inside_a`'s layout), grown at most 0.25 m across and up and
@@ -273,14 +300,22 @@ fn weather_outside_n(world: vec3<f32>, n: vec3<f32>, terrain: bool, surface: f32
     // section's (`inside2_*`): with the front's alone, the whole saloon of the rear section
     // stood out in the rain, its grab rails, ceiling and wall panels beaded with drops
     // (both boxes worked out without branches: see precip_common.wgsl `in_own_vehicle`)
-    let front = box_weather(world, n, camera.inside_a, camera.inside_b, camera.inside_c);
-    let rear = box_weather(world, n, camera.inside2_a, camera.inside2_b, camera.inside2_c);
+    // (of an articulated bus, the end of each section's box that faces the other one is the
+    // joint, not the body's outside: the bellows' folds there face along the bus and were
+    // taken for its front and rear walls - beaded with drops inside)
+    let two = camera.inside2_c.w > 0.5;
+    let to_rear = box_y(box_centre(camera.inside2_a, camera.inside2_b, camera.inside2_c), camera.inside_a, camera.inside_b, camera.inside_c);
+    let to_front = box_y(box_centre(camera.inside_a, camera.inside_b, camera.inside_c), camera.inside2_a, camera.inside2_b, camera.inside2_c);
+    let front = box_weather(world, n, camera.inside_a, camera.inside_b, camera.inside_c, select(0.0, sign(to_rear), two));
+    let rear = box_weather(world, n, camera.inside2_a, camera.inside2_b, camera.inside2_c, select(0.0, sign(to_front), two));
     let in_front = front.x > 0.5 && camera.inside_c.w > 0.5;
     let in_rear = rear.x > 0.5 && camera.inside2_c.w > 0.5;
     if (!(in_front || in_rear)) {
         // a part of the player's vehicle swung out of its box - an open door, a flap - keeps
         // the weather it had shut: only what faces out of the body takes it. Taken as all
         // outside, a door that opened was beaded with drops all over at once.
+        // (the joint between an articulated bus's sections too: its bellows and the
+        // panels round the turntable)
         if (surface < -500.0 && near_player_vehicle(world) > 0.5) {
             let near_front = near_box(world, camera.inside_a, camera.inside_b, camera.inside_c, 0.75);
             return select(rear.z, front.z, near_front || camera.inside2_c.w < 0.5);
@@ -291,10 +326,17 @@ fn weather_outside_n(world: vec3<f32>, n: vec3<f32>, terrain: bool, surface: f32
     return select(rear.y, front.y, in_front);
 }
 
+// A point's place along a vehicle box (`inside_a`'s layout), from its middle.
+fn box_y(world: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> f32 {
+    let d = world - a.xyz;
+    return d.x * a.w + d.y * b.x - c.y;
+}
+
 // A vehicle box (`inside_a`'s layout) and a point with normal `n`: x 1 inside it (as
 // `inside_vehicle`), y 1 in its outer skin facing out of it, z 1 facing out of it wherever
-// it lies.
-fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
+// it lies. `joint`: the end (+1 or -1 along the box) that faces the other section of an
+// articulated bus, whose faces are not out in the weather; 0 for none.
+fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, joint: f32) -> vec3<f32> {
     let d = world - a.xyz;
     let sh = a.w;
     let ch = b.x;
@@ -306,7 +348,7 @@ fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: ve
     let h = b.yzw;
     let inside = abs(x) < h.x - 0.03 && abs(y) < h.y - 0.03 && z > -h.z - 0.6 && z < h.z - 0.03;
     let out_x = nx * sign(x) > 0.5;
-    let out_y = ny * sign(y) > 0.5;
+    let out_y = ny * sign(y) > 0.5 && !(joint != 0.0 && sign(y) == joint);
     let out_z = n.z > 0.5;
     let skin_x = h.x - abs(x) < 0.35 && out_x;
     let skin_y = h.y - abs(y) < 0.35 && out_y;
