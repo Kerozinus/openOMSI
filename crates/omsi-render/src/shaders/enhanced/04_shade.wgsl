@@ -165,8 +165,16 @@ fn shade_enhanced(in: FsIn, puddle_weight: ptr<function, vec2<f32>>, night_glow:
         }
         if (dist < 30.0 && (is_mirror || in.params2.w < -500.0)) {
             let dn = safe_normal(in.normal);
+            // (only a face seen from the side the weather is on: a body panel in the skin
+            // whose normal points out, seen from the cab - the driver's partition, a door's
+            // frame - wore the outside's drops on the inside)
+            let weather_side = select(0.0, 1.0, dot(dn, v) > 0.0);
+            // (the drops while it rains, not wherever the road is still wet: on a wet road
+            // under a dry sky every bus stood beaded with water; a light rain shows them in
+            // full, `enh.weather.z` the rain's strength)
+            let raining = clamp(enh.weather.z * 4.0, 0.0, 1.0);
             let wet_v = clamp(camera.shadow.w * 1.3, 0.0, 1.0) * weather_outside_n(in.world, dn, false, in.params2.w)
-                * (1.0 - clamp(enh.weather.y, 0.0, 1.0));
+                * (1.0 - clamp(enh.weather.y, 0.0, 1.0)) * weather_side * raining;
             if (wet_v > 0.01) {
                 drops = vehicle_drops(in.world, in.local, dn, wet_v, camera.post.y, drop_dw, drop_dl);
             }

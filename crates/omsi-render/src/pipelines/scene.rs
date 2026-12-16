@@ -68,19 +68,8 @@ fn conservative_scene_branches(source: String) -> (String, usize) {
     let seen ="#,
             r#"    let seen ="#,
         ),
-        (
-            r#"        if (!direct_needed && !ground_needed) {
-            continue;
-        }
-        // inverse-square"#,
-            r#"        // inverse-square"#,
-        ),
-        (
-            r#"        if (ground_needed) {
-            ground_e = ground_e + irr * ld.z;
-        }"#,
-            r#"        ground_e = ground_e + select(vec3<f32>(0.0), irr * ld.z, ground_needed);"#,
-        ),
+        // (the lamp loop's own early-outs before the falloff are gone: the lean loop has
+        // none to take back, see enhanced/02_lamps.wgsl `lamp_light`)
         (
             r#"            if (visibility == 0.0) {
                 continue;
@@ -112,7 +101,7 @@ fn conservative_scene_branches(source: String) -> (String, usize) {
     (source, applied)
 }
 
-const CONSERVATIVE_PATTERNS: usize = 6;
+const CONSERVATIVE_PATTERNS: usize = 4;
 
 impl SceneBase {
     /// `omit_enhanced`: the camera group without the enhanced path's textures (see

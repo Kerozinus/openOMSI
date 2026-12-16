@@ -294,26 +294,21 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, sf: Surface, thin: bool,
         return sum;
     }
     let seen = select((1.0 - clamp(n.z, -1.0, 1.0)) * 0.5, 0.5, thin);
-    let bounce_needed = reflect_ground || (map_lighting && camera.clouds.w < 2.5 && seen > 0.0);
+    // Kept lean on purpose: few values live across the loop. 0.3.60 worked out the view's
+    // Smith term, the diffuse colour and the receiver's place in the own vehicle's box before
+    // it and tested more per lamp ahead of the falloff - less arithmetic on paper, but on a
+    // GTX 1650 at a lit bus station (Delpest 5.2, Kőbánya-Kispest, night) the loop took
+    // 7.5 ms more of a 29 ms main pass than this one, the lamps being most of the frame there.
     let a = max(sf.rough * sf.rough, 0.02);
     let a_film = max(film.y * film.y, 0.02);
     let nv = max(dot(n, v), 1e-4);
-    let a2 = a * a;
-    let view_root = smith_view(nv, a2);
-    let diffuse = sf.albedo / PI * sf.kd;
-    var receiver_local = vec3<f32>(0.0);
-    if (!(camera.inside_c.w < 1.5)) {
-        receiver_local = fn_box_local(p);
-    }
+    let facing = select(1.0, 0.0, back);
     for (var j = 0u; j < CELL_CAP; j = j + 1u) {
         let li = grid[base + j];
         if (li == 0xffffffffu) {
             break;
         }
         let l = lights[li];
-        if (l.color.w == 0.0) {
-            continue;
-        }
         let d = l.pos.xyz - p;
         let dist2 = dot(d, d);
         // (pos.w is 0 on a spot light, which the vanilla shader is to pass by)
@@ -323,31 +318,21 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, sf: Surface, thin: bool,
         }
         let dist = sqrt(dist2);
         let ld = d / max(dist, 1e-3);
-        let nl = dot(n, ld);
-        let direct_needed = map_lighting && (thin || nl > 0.0);
-        let ground_needed = bounce_needed && ld.z > 0.0;
-        if (!direct_needed && !ground_needed) {
-            continue;
-        }
         // inverse-square beyond the core with a soft knee at it, not flat within it; windowed to zero at
         // the range so the grid cut-off does not show
+        var core = l.extra.y;
+        if (core <= 0.0) {
+            core = range * 0.125;
+        }
         let q = dist2 / (range * range);
         let window = (1.0 - q * q) * (1.0 - q * q);
-        var e: f32;
-        // Headlamps replace the point-source falloff completely.
-        if (l.extra.z != 0.0) {
-            e = headlamp_road(-ld, l.dir.xyz, l.extra.z > 0.0) / max(dist2, 0.3) * window;
-        } else {
-            var core = l.extra.y;
-            if (core <= 0.0) {
-                core = range * 0.125;
-            }
-            let core2 = core * core;
-            e = core2 / sqrt(dist2 * dist2 + core2 * core2) * window;
-        }
+        var e = core * core / sqrt(dist2 * dist2 + core * core * core * core) * window;
         // (a lamp's picture of its beam: its colour that way, see `cookie_light`)
         var tint = vec3<f32>(1.0);
-        if (l.extra.z == 0.0 && l.dir.w > -1.5) {
+        if (l.extra.z != 0.0) {
+            // headlamps replace the point-source falloff completely
+            e = headlamp_road(-ld, l.dir.xyz, l.extra.z > 0.0) / max(dist2, 0.3) * window;
+        } else if (l.dir.w > -1.5) {
             let cd = dot(-ld, l.dir.xyz);
             if (light_marks(l).y > 0.5) {
                 tint = cookie_light(-ld, l);
@@ -355,7 +340,7 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, sf: Surface, thin: bool,
             } else {
                 e = e * smoothstep(l.dir.w, l.extra.x, cd);
             }
-        } else if (l.extra.z == 0.0 && l.dir.z < -0.5) {
+        } else if (l.dir.z < -0.5) {
             // a lamp in a housing (a street lamp's head, a platform's light): its reflector
             // sends the light down and out, its housing keeps it from the sky - a few per
             // cent above its horizon, what the bowl and the pole scatter (the upward light
@@ -364,23 +349,21 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, sf: Surface, thin: bool,
             // as the street.
             e = e * (0.05 + 0.95 * smoothstep(-0.1, 0.3, ld.z));
         }
-        if (e <= 0.0 || (!(l.extra.z == 0.0 && l.dir.w < -1.5 && l.dir.z < -0.5) && own_vehicle_blocks_local(receiver_local, l.pos.xyz))) {
+        if (e <= 0.0 || (!(l.extra.z == 0.0 && l.dir.w < -1.5 && l.dir.z < -0.5) && own_vehicle_blocks(p, l.pos.xyz))) {
             continue;
         }
         var irr = l.color.rgb * tint * l.color.w * enh.lights.y * e;
-        if (ground_needed) {
-            ground_e = ground_e + irr * ld.z;
-        }
+        let nl = dot(n, ld);
+        ground_e = ground_e + irr * max(ld.z, 0.0);
         // Ground bounce is unshadowed. A lamp behind an ordinary surface contributes
-        // no direct light, so it must not sample its shadow map before being rejected.
-        if (!direct_needed) {
+        // no direct light, so it must not sample its shadow map before being rejected; nor
+        // does a [nomaplighting] surface take the lamps' direct light (`map_lighting`).
+        if (!map_lighting || (!thin && nl <= 0.0)) {
             continue;
         }
         // the lamps' own shadow maps (the few lighting the view most, see `lamp_shadow_at`)
         if (shadows) {
             let visibility = lamp_shadow_at(l, p, n, d, dist, thin);
-            // Ground bounce was accumulated above. A fully blocked direct light
-            // contributes no BRDF term, regardless of the material's roughness.
             if (visibility == 0.0) {
                 continue;
             }
@@ -393,21 +376,18 @@ fn lamp_light(p: vec3<f32>, n: vec3<f32>, v: vec3<f32>, sf: Surface, thin: bool,
             continue;
         }
         // Back-facing materials receive diffuse light but no specular highlight.
-        var spec = vec3<f32>(0.0);
-        if (!back) {
-            let h = normalize(ld + v);
-            let nh = max(dot(n, h), 0.0);
-            let fr = f_schlick(sf.f0, dot(v, h));
-            spec = d_ggx(nh, a) * v_smith_prepared(nv, nl, a2, view_root) * fr;
-            if (film.x > 0.0) {
-                // The road beam has a finite emitting area. Broaden its wet-road
-                // highlight so a point-source peak cannot wash out the asphalt.
-                let a_wet = select(a_film, max(a_film, 0.09), l.extra.z != 0.0);
-                spec = mix(spec, d_beckmann(nh, a_wet) * v_smith(nv, nl, a_wet) * fr * film.z, film.x);
-            }
-            spec = spec * sf.comp;
+        let h = normalize(ld + v);
+        let nh = max(dot(n, h), 0.0);
+        let fr = f_schlick(sf.f0, dot(v, h));
+        var spec = d_ggx(nh, a) * v_smith(nv, nl, a) * fr;
+        if (film.x > 0.0) {
+            // The road beam has a finite emitting area. Broaden its wet-road
+            // highlight so a point-source peak cannot wash out the asphalt.
+            let a_wet = select(a_film, max(a_film, 0.09), l.extra.z != 0.0);
+            spec = mix(spec, d_beckmann(nh, a_wet) * v_smith(nv, nl, a_wet) * fr * film.z, film.x);
         }
-        sum = sum + irr * nl * (diffuse + spec);
+        spec = spec * facing * sf.comp;
+        sum = sum + irr * nl * (sf.albedo / PI * sf.kd + spec);
     }
     // What the lit ground throws back up: a diffuse reflector of the street's albedo (asphalt
     // and paving about 0.18, under water darker, fresh snow 0.75), seen by a surface over the

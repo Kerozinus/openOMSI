@@ -278,6 +278,13 @@ fn weather_outside_n(world: vec3<f32>, n: vec3<f32>, terrain: bool, surface: f32
     let in_front = front.x > 0.5 && camera.inside_c.w > 0.5;
     let in_rear = rear.x > 0.5 && camera.inside2_c.w > 0.5;
     if (!(in_front || in_rear)) {
+        // a part of the player's vehicle swung out of its box - an open door, a flap - keeps
+        // the weather it had shut: only what faces out of the body takes it. Taken as all
+        // outside, a door that opened was beaded with drops all over at once.
+        if (surface < -500.0 && near_player_vehicle(world) > 0.5) {
+            let near_front = near_box(world, camera.inside_a, camera.inside_b, camera.inside_c, 0.75);
+            return select(rear.z, front.z, near_front || camera.inside2_c.w < 0.5);
+        }
         return 1.0;
     }
     // what lies in the outer skin and faces out of it is out in the weather
@@ -285,8 +292,9 @@ fn weather_outside_n(world: vec3<f32>, n: vec3<f32>, terrain: bool, surface: f32
 }
 
 // A vehicle box (`inside_a`'s layout) and a point with normal `n`: x 1 inside it (as
-// `inside_vehicle`), y 1 in its outer skin facing out of it.
-fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec2<f32> {
+// `inside_vehicle`), y 1 in its outer skin facing out of it, z 1 facing out of it wherever
+// it lies.
+fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: vec4<f32>) -> vec3<f32> {
     let d = world - a.xyz;
     let sh = a.w;
     let ch = b.x;
@@ -297,8 +305,15 @@ fn box_weather(world: vec3<f32>, n: vec3<f32>, a: vec4<f32>, b: vec4<f32>, c: ve
     let ny = n.x * sh + n.y * ch;
     let h = b.yzw;
     let inside = abs(x) < h.x - 0.03 && abs(y) < h.y - 0.03 && z > -h.z - 0.6 && z < h.z - 0.03;
-    let skin_x = h.x - abs(x) < 0.35 && nx * sign(x) > 0.5;
-    let skin_y = h.y - abs(y) < 0.35 && ny * sign(y) > 0.5;
-    let skin_z = h.z - z < 0.35 && n.z > 0.5;
-    return vec2<f32>(select(0.0, 1.0, inside), select(0.0, 1.0, skin_x || skin_y || skin_z));
+    let out_x = nx * sign(x) > 0.5;
+    let out_y = ny * sign(y) > 0.5;
+    let out_z = n.z > 0.5;
+    let skin_x = h.x - abs(x) < 0.35 && out_x;
+    let skin_y = h.y - abs(y) < 0.35 && out_y;
+    let skin_z = h.z - z < 0.35 && out_z;
+    return vec3<f32>(
+        select(0.0, 1.0, inside),
+        select(0.0, 1.0, skin_x || skin_y || skin_z),
+        select(0.0, 1.0, out_x || out_y || out_z),
+    );
 }
